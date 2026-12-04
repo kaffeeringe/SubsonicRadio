@@ -99,7 +99,7 @@ SEED_LINES=$(echo "$SEEDS" | cut -f2- | head -n "$MAX_SEEDS")
 ASK_COUNT=$(( WANT_COUNT * 3 > 30 ? WANT_COUNT * 3 : 30 ))
 echo "🧠 Frage Mistral ($LLM_MODEL, ${ASK_COUNT} Vorschläge angefragt)..."
 
-LLM_RESP=$(jq -n \
+LLM_BODY=$(jq -n \
   --arg model "$LLM_MODEL" \
   --arg seeds "$SEED_LINES" \
   --argjson n "$ASK_COUNT" \
@@ -109,13 +109,17 @@ LLM_RESP=$(jq -n \
       {role: "system", content: "Du bist ein Musikexperte. Antworte AUSSCHLIESSLICH mit einer Liste im Format \"Artist - Titel\", genau eine Zeile pro Song. Keine Nummerierung, keine Aufzaehlungspunkte, keine Erklaerungen, kein Markdown. Nur reale, existierende Songs."},
       {role: "user", content: "Schlage \($n) Songs vor, die stilistisch zu diesen Songs passen und deren Veroeffentlichung nach \($year) liegt:\n\($seeds)"}
     ]
-  }' | curl -s -m 60 https://api.mistral.ai/v1/chat/completions \
-      -H "Authorization: Bearer ${MISTRAL_API_KEY}" \
-      -H "Content-Type: application/json" \
-      -d @-)
+  }')
 
-if ! echo "$LLM_RESP" | jq -e '.choices[0].message.content' > /dev/null 2>&1; then
-    echo "❌ Mistral-API-Fehler:"
+LLM_RAW=$(curl -s -m 60 -w '\n%{http_code}' https://api.mistral.ai/v1/chat/completions \
+      -H "Authorization: Bearer ${MISTRAL_API_KEY//$'\n'/}" \
+      -H "Content-Type: application/json" \
+      -d "$LLM_BODY")
+HTTP_CODE="${LLM_RAW##*$'\n'}"
+LLM_RESP="${LLM_RAW%$'\n'*}"
+
+if [ "$HTTP_CODE" != "200" ] || ! echo "$LLM_RESP" | jq -e '.choices[0].message.content' > /dev/null 2>&1; then
+    echo "❌ Mistral-API-Fehler (HTTP $HTTP_CODE):"
     echo "$LLM_RESP" | jq -r '.error.message // .' 2>/dev/null || echo "$LLM_RESP"
     exit 1
 fi
