@@ -94,7 +94,7 @@ SEED_LINES=$(echo "$SEEDS" | cut -f2- | head -n "$MAX_SEEDS")
 echo "🧠 Frage ListenBrainz (LB Radio, Modus: $LB_MODE)..."
 SUGGESTIONS=$(echo "$SEED_LINES" | LB_MODE="$LB_MODE" python3 -c '
 import sys, os, json, time
-import urllib.request, urllib.parse
+import urllib.request, urllib.parse, urllib.error
 
 seeds = [l.strip() for l in sys.stdin if l.strip()]
 mode = os.environ.get("LB_MODE", "medium")
@@ -118,7 +118,20 @@ def mb_artist_mbid(artist, title):
         query = "recording:\"" + title_q + "\""
     params = {"query": query, "fmt": "json", "limit": 1}
     url = MB_API + "/recording/?" + urllib.parse.urlencode(params)
-    data = get(url)
+    data = None
+    for attempt in range(3):
+        try:
+            data = get(url)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 503 and attempt < 2:
+                wait = float(e.headers.get("Retry-After") or 5)
+                print(f"MusicBrainz 503, warte {wait:.0f}s und versuche erneut...", file=sys.stderr)
+                time.sleep(wait)
+                continue
+            raise
+    if data is None:
+        return None
     recs = data.get("recordings") or []
     if not recs:
         return None
@@ -126,8 +139,13 @@ def mb_artist_mbid(artist, title):
     return ((credit[0].get("artist") or {}).get("id"))
 
 artist_mbids = []
+seen_artists = set()
 for s in seeds:
     artist, _, title = s.partition(" - ")
+    key = (artist or title).strip().lower()
+    if key in seen_artists:
+        continue
+    seen_artists.add(key)
     try:
         mbid = mb_artist_mbid(artist, title)
         if mbid and mbid not in artist_mbids:
@@ -154,6 +172,8 @@ for ambid in artist_mbids:
 
 seed_set = set(seeds)
 seen = set()
+lines = []
+MAX_SUGGESTIONS = 150
 for i in range(0, len(rec_mbids), 50):
     chunk = rec_mbids[i:i + 50]
     try:
@@ -169,9 +189,12 @@ for i in range(0, len(rec_mbids), 50):
             line = f"{artist} - {title}" if artist and title else title
             if line and line not in seed_set and line not in seen:
                 seen.add(line)
-                print(line)
+                lines.append(line)
     except Exception as e:
         print(f"Metadaten-Auflösung fehlgeschlagen: {e}", file=sys.stderr)
+
+for line in lines[:MAX_SUGGESTIONS]:
+    print(line)
 ')
 
 SUGGEST_COUNT=$(echo "$SUGGESTIONS" | grep -c . || true)
