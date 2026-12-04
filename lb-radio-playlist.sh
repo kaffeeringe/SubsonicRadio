@@ -116,7 +116,8 @@ def mb_artist_mbid(artist, title):
         query = "recording:\"" + title_q + "\" AND artist:\"" + artist.replace(chr(34), " ") + "\""
     else:
         query = "recording:\"" + title_q + "\""
-    url = f"{MB_API}/recording/?{urllib.parse.urlencode({'query': query, 'fmt': 'json', 'limit': 1})}"
+    params = {"query": query, "fmt": "json", "limit": 1}
+    url = MB_API + "/recording/?" + urllib.parse.urlencode(params)
     data = get(url)
     recs = data.get("recordings") or []
     if not recs:
@@ -132,7 +133,7 @@ for s in seeds:
         if mbid and mbid not in artist_mbids:
             artist_mbids.append(mbid)
     except Exception as e:
-        print(f"MusicBrainz-Lookup fehlgeschlagen für '{s}': {e}", file=sys.stderr)
+        print(f"MusicBrainz-Lookup fehlgeschlagen für \"{s}\": {e}", file=sys.stderr)
     time.sleep(1.1)
 
 rec_mbids = []
