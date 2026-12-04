@@ -93,42 +93,54 @@ SEED_LINES=$(echo "$SEEDS" | cut -f2- | head -n "$MAX_SEEDS")
 # --- 3. LISTENBRAINZ: ÄHNLICHE SONGS ZU DEN SEEDS ---
 echo "🧠 Frage ListenBrainz (LB Radio, Modus: $LB_MODE)..."
 SUGGESTIONS=$(echo "$SEED_LINES" | LB_MODE="$LB_MODE" python3 -c '
-import sys, os, json
+import sys, os, json, time
 import urllib.request, urllib.parse
 
 seeds = [l.strip() for l in sys.stdin if l.strip()]
 mode = os.environ.get("LB_MODE", "medium")
-API = "https://api.listenbrainz.org/1"
+LB_API = "https://api.listenbrainz.org/1"
+MB_API = "https://musicbrainz.org/ws/2"
+UA = {"User-Agent": "lb-radio-playlist/1.0 (https://github.com/kaffeeringe/SubsonicRadio)"}
 
-def get(path, params):
-    url = f"{API}/{path}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "lb-radio-playlist/1.0"})
+def get(url):
+    req = urllib.request.Request(url, headers=UA)
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode())
+
+def lb_get(path, params):
+    return get(f"{LB_API}/{path}?{urllib.parse.urlencode(params)}")
+
+def mb_artist_mbid(artist, title):
+    title_q = title.replace('"', " ")
+    if artist:
+        query = "recording:\"" + title_q + "\" AND artist:\"" + artist.replace('"', " ") + "\""
+    else:
+        query = "recording:\"" + title_q + "\""
+    url = f"{MB_API}/recording/?{urllib.parse.urlencode({'query': query, 'fmt': 'json', 'limit': 1})}"
+    data = get(url)
+    recs = data.get("recordings") or []
+    if not recs:
+        return None
+    credit = recs[0].get("artist-credit") or [{}]
+    return ((credit[0].get("artist") or {}).get("id"))
 
 artist_mbids = []
 for s in seeds:
     artist, _, title = s.partition(" - ")
     try:
-        q = {"recording_name": title}
-        if artist:
-            q["artist_name"] = artist
-        d = get("metadata/lookup/", q)
-        mbid = d.get("artist_mbid")
-        if not mbid and artist:
-            d = get("metadata/lookup/", {"artist_name": artist})
-            mbid = d.get("artist_mbid")
+        mbid = mb_artist_mbid(artist, title)
         if mbid and mbid not in artist_mbids:
             artist_mbids.append(mbid)
     except Exception as e:
-        print(f"Lookup fehlgeschlagen für \u0027{s}\u0027: {e}", file=sys.stderr)
+        print(f"MusicBrainz-Lookup fehlgeschlagen für '{s}': {e}", file=sys.stderr)
+    time.sleep(1.1)
 
 rec_mbids = []
 for ambid in artist_mbids:
     try:
         params = {"mode": mode, "max_similar_artists": 25,
                   "max_recordings_per_artist": 10, "pop_begin": 0, "pop_end": 100}
-        res = get(f"lb-radio/artist/{ambid}", params)
+        res = lb_get(f"lb-radio/artist/{ambid}", params)
         for entries in res.values():
             if not isinstance(entries, list):
                 continue
@@ -144,7 +156,7 @@ seen = set()
 for i in range(0, len(rec_mbids), 50):
     chunk = rec_mbids[i:i + 50]
     try:
-        meta = get("metadata/recording/", {"recording_mbids": ",".join(chunk), "inc": "artist"})
+        meta = lb_get("metadata/recording/", {"recording_mbids": ",".join(chunk), "inc": "artist"})
         entries = meta.values() if isinstance(meta, dict) else meta
         for item in entries:
             if not isinstance(item, dict):
