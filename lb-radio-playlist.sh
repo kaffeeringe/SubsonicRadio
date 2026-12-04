@@ -98,77 +98,68 @@ import urllib.request, urllib.parse
 
 seeds = [l.strip() for l in sys.stdin if l.strip()]
 mode = os.environ.get("LB_MODE", "medium")
+API = "https://api.listenbrainz.org/1"
 
-def get(url):
-    with urllib.request.urlopen(url, timeout=20) as r:
-        return json.loads(r.read().decode())
-
-def post(url, data):
-    body = urllib.parse.urlencode(data).encode()
-    req = urllib.request.Request(url, data=body)
+def get(path, params):
+    url = f"{API}/{path}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers={"User-Agent": "lb-radio-playlist/1.0"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode())
 
-rec_mbids, artist_mbids = [], []
+artist_mbids = []
 for s in seeds:
     artist, _, title = s.partition(" - ")
     try:
         q = {"recording_name": title}
         if artist:
             q["artist_name"] = artist
-        d = get("https://api.listenbrainz.org/1/metadata/lookup/?" + urllib.parse.urlencode(q))
-        if d.get("recording_mbid"):
-            rec_mbids.append(d["recording_mbid"])
-            continue
-    except Exception:
-        pass
-    try:
-        if artist:
-            d = get("https://api.listenbrainz.org/1/metadata/lookup/?" + urllib.parse.urlencode({"artist_name": artist}))
-            if d.get("artist_mbid"):
-                artist_mbids.append(d["artist_mbid"])
-    except Exception:
-        pass
-
-suggestions = []
-
-def collect(obj):
-    if isinstance(obj, dict):
-        title = obj.get("recording_name") or obj.get("title")
-        artist = obj.get("artist_name", "")
-        if not artist and isinstance(obj.get("artist_credit"), list):
-            artist = ", ".join(p.get("name", "") for p in obj["artist_credit"] if isinstance(p, dict))
-        if title:
-            suggestions.append((artist, title))
-        for v in obj.values():
-            collect(v)
-    elif isinstance(obj, list):
-        for v in obj:
-            collect(v)
-
-attempts = []
-if rec_mbids:
-    attempts.append({"mode": mode, "seed_recordings": ",".join(rec_mbids)})
-if artist_mbids:
-    attempts.append({"mode": mode, "seed_artists": ",".join(artist_mbids)})
-
-for data in attempts:
-    try:
-        res = post("https://api.listenbrainz.org/1/lb-radio/session/", data)
-        collect(res)
-        if suggestions:
-            break
+        d = get("metadata/lookup/", q)
+        mbid = d.get("artist_mbid")
+        if not mbid and artist:
+            d = get("metadata/lookup/", {"artist_name": artist})
+            mbid = d.get("artist_mbid")
+        if mbid and mbid not in artist_mbids:
+            artist_mbids.append(mbid)
     except Exception as e:
-        print(f"LB Radio Fehler: {e}", file=sys.stderr)
+        print(f"Lookup fehlgeschlagen für \u0027{s}\u0027: {e}", file=sys.stderr)
+
+rec_mbids = []
+for ambid in artist_mbids:
+    try:
+        params = {"mode": mode, "max_similar_artists": 25,
+                  "max_recordings_per_artist": 10, "pop_begin": 0, "pop_end": 100}
+        res = get(f"lb-radio/artist/{ambid}", params)
+        for entries in res.values():
+            if not isinstance(entries, list):
+                continue
+            for item in entries:
+                m = item.get("recording_mbid")
+                if m and m not in rec_mbids:
+                    rec_mbids.append(m)
+    except Exception as e:
+        print(f"LB Radio fehlgeschlagen für {ambid}: {e}", file=sys.stderr)
 
 seed_set = set(seeds)
 seen = set()
-for a, t in suggestions:
-    line = f"{a} - {t}" if a else t
-    if line not in seen and line not in seed_set:
-        seen.add(line)
-        print(line)
-' 2>/dev/null)
+for i in range(0, len(rec_mbids), 50):
+    chunk = rec_mbids[i:i + 50]
+    try:
+        meta = get("metadata/recording/", {"recording_mbids": ",".join(chunk), "inc": "artist"})
+        entries = meta.values() if isinstance(meta, dict) else meta
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            rec = item.get("recording") or {}
+            art = item.get("artist") or {}
+            title = rec.get("name", "") if isinstance(rec, dict) else ""
+            artist = art.get("name", "") if isinstance(art, dict) else ""
+            line = f"{artist} - {title}" if artist and title else title
+            if line and line not in seed_set and line not in seen:
+                seen.add(line)
+                print(line)
+    except Exception as e:
+        print(f"Metadaten-Auflösung fehlgeschlagen: {e}", file=sys.stderr)
+')
 
 SUGGEST_COUNT=$(echo "$SUGGESTIONS" | grep -c . || true)
 echo "💡 $SUGGEST_COUNT Vorschläge von ListenBrainz erhalten."
