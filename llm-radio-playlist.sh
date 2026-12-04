@@ -12,7 +12,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 FUZZY_THRESHOLD=75   # Mindest-Übereinstimmung in %
 LLM_MODEL="${LLM_MODEL:-mistral-large-latest}"
-LLM_MIN_YEAR="${LLM_MIN_YEAR:-2010}"   # Vorschläge sollen neuer sein als dieses Jahr
 MAX_SEEDS=10
 
 PLAYLIST_NAME=""
@@ -135,8 +134,8 @@ call_mistral() {
     local strict="$1"
     local sysmsg="Du bist ein Musikexperte. Antworte AUSSCHLIESSLICH mit einer Liste im Format \"Artist - Titel\", genau eine Zeile pro Song. Keine Nummerierung, keine Aufzaehlungspunkte, keine Erklaerungen, kein Markdown, kein JSON. Nur reale, existierende Songs."
     [ -n "$strict" ] && sysmsg="$sysmsg WICHTIG: Die Antwort darf nichts ausser den Song-Zeilen enthalten, beginn direkt mit der ersten Zeile."
-    local usermsg="Schlage ${ASK_COUNT} Songs vor, die stilistisch zu diesen Songs passen und deren Veroeffentlichung nach ${LLM_MIN_YEAR} liegt:\n${SEED_LINES}"
-    [ -n "$LLM_VIBE" ] && usermsg="Vibe-Analyse der Seed-Playlist:\n${LLM_VIBE}\n\nSchlage ${ASK_COUNT} Songs vor, die zu diesem Vibe passen und deren Veroeffentlichung nach ${LLM_MIN_YEAR} liegt. Die Seeds waren:\n${SEED_LINES}"
+    local usermsg="Schlage ${ASK_COUNT} Songs vor, die stilistisch zu diesen Songs passen:\n${SEED_LINES}"
+    [ -n "$LLM_VIBE" ] && usermsg="Vibe-Analyse der Seed-Playlist:\n${LLM_VIBE}\n\nSchlage ${ASK_COUNT} Songs vor, die zu diesem Vibe passen. Die Seeds waren:\n${SEED_LINES}"
     call_mistral_raw "$sysmsg" "$usermsg"
 }
 
