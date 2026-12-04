@@ -93,7 +93,7 @@ SEED_LINES=$(echo "$SEEDS" | cut -f2- | head -n "$MAX_SEEDS")
 # --- 3. LISTENBRAINZ: ÄHNLICHE SONGS ZU DEN SEEDS ---
 echo "🧠 Frage ListenBrainz (LB Radio, Modus: $LB_MODE)..."
 SUGGESTIONS=$(echo "$SEED_LINES" | LB_MODE="$LB_MODE" python3 -c '
-import sys, os, json, time
+import sys, os, json, time, random
 import urllib.request, urllib.parse, urllib.error
 
 seeds = [l.strip() for l in sys.stdin if l.strip()]
@@ -193,6 +193,7 @@ for i in range(0, len(rec_mbids), 50):
     except Exception as e:
         print(f"Metadaten-Auflösung fehlgeschlagen: {e}", file=sys.stderr)
 
+random.shuffle(lines)
 for line in lines[:MAX_SUGGESTIONS]:
     print(line)
 ')
