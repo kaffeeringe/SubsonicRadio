@@ -93,13 +93,16 @@ SEED_LINES=$(echo "$SEEDS" | cut -f2- | head -n "$MAX_SEEDS")
 # --- 3. LISTENBRAINZ: ÄHNLICHE SONGS ZU DEN SEEDS ---
 echo "🧠 Frage ListenBrainz (LB Radio, Modus: $LB_MODE)..."
 SUGGESTIONS=$(echo "$SEED_LINES" | LB_MODE="$LB_MODE" WANT_COUNT="$WANT_COUNT" python3 -c '
-import sys, os, json, time, random
+import sys, os, json, time, random, re
 import urllib.request, urllib.parse, urllib.error
 
 seeds = [l.strip() for l in sys.stdin if l.strip()]
 mode = os.environ.get("LB_MODE", "medium")
 LB_API = "https://api.listenbrainz.org/1"
+LABS_API = "https://labs.api.listenbrainz.org"
 MB_API = "https://musicbrainz.org/ws/2"
+ALGO = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30"
+JUNK = re.compile(r"\b(live|demo|remix|interview|session|outro|intro|acoustic|instrumental|karaoke|remaster|edit|single version|album version|stereo|mono)\b", re.I)
 UA = {"User-Agent": "lb-radio-playlist/1.0 (https://github.com/kaffeeringe/SubsonicRadio)"}
 
 def get(url):
@@ -110,7 +113,7 @@ def get(url):
 def lb_get(path, params):
     return get(f"{LB_API}/{path}?{urllib.parse.urlencode(params)}")
 
-def mb_artist_mbid(artist, title):
+def mb_lookup(artist, title):
     title_q = title.replace(chr(34), " ")
     if artist:
         query = "recording:\"" + title_q + "\" AND artist:\"" + artist.replace(chr(34), " ") + "\""
@@ -134,10 +137,11 @@ def mb_artist_mbid(artist, title):
         return None
     recs = data.get("recordings") or []
     if not recs:
-        return None
+        return None, None
     credit = recs[0].get("artist-credit") or [{}]
-    return ((credit[0].get("artist") or {}).get("id"))
+    return recs[0].get("id"), ((credit[0].get("artist") or {}).get("id"))
 
+seed_rec_mbids = []
 artist_mbids = []
 seen_artists = set()
 for s in seeds:
@@ -147,15 +151,41 @@ for s in seeds:
         continue
     seen_artists.add(key)
     try:
-        mbid = mb_artist_mbid(artist, title)
-        if mbid and mbid not in artist_mbids:
-            artist_mbids.append(mbid)
+        rec_mbid, artist_mbid = mb_lookup(artist, title)
+        if rec_mbid and rec_mbid not in seed_rec_mbids:
+            seed_rec_mbids.append(rec_mbid)
+        if artist_mbid and artist_mbid not in artist_mbids:
+            artist_mbids.append(artist_mbid)
     except Exception as e:
         print(f"MusicBrainz-Lookup fehlgeschlagen für \"{s}\": {e}", file=sys.stderr)
     time.sleep(1.1)
 
+def collect_sim(obj, out):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "similar_recording_mbid" and isinstance(v, str):
+                out.append(v)
+            else:
+                collect_sim(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            collect_sim(v, out)
+
 rec_mbids = []
+if seed_rec_mbids:
+    try:
+        url = LABS_API + "/similar-recordings/json?recording_mbids=" + ",".join(seed_rec_mbids) + "&algorithm=" + ALGO
+        collect_sim(get(url), rec_mbids)
+        rec_mbids = [m for m in dict.fromkeys(rec_mbids) if m not in seed_rec_mbids]
+    except Exception as e:
+        print(f"similar-recordings fehlgeschlagen: {e}", file=sys.stderr)
+
+if not rec_mbids and artist_mbids:
+    print("Fallback: artist-basiertes LB Radio", file=sys.stderr)
+
 for ambid in artist_mbids:
+    if rec_mbids:
+        break
     try:
         params = {"mode": mode, "max_similar_artists": 50,
                   "max_recordings_per_artist": 10, "pop_begin": 0, "pop_end": 100}
@@ -165,7 +195,7 @@ for ambid in artist_mbids:
                 continue
             for item in entries:
                 m = item.get("recording_mbid")
-                if m and m not in rec_mbids:
+                if m and m not in rec_mbids and m not in seed_rec_mbids:
                     rec_mbids.append(m)
     except Exception as e:
         print(f"LB Radio fehlgeschlagen für {ambid}: {e}", file=sys.stderr)
@@ -189,6 +219,8 @@ for i in range(0, len(rec_mbids), 50):
             art = item.get("artist") or {}
             title = rec.get("name", "") if isinstance(rec, dict) else ""
             artist = art.get("name", "") if isinstance(art, dict) else ""
+            if JUNK.search(title):
+                continue
             line = f"{artist} - {title}" if artist and title else title
             if line and line not in seed_set and line not in seen:
                 seen.add(line)
