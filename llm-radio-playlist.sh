@@ -131,7 +131,7 @@ call_mistral() {
         echo "$resp" | jq -r '.error.message // .' >&2 2>/dev/null || echo "$resp" >&2
         return 1
     fi
-    echo "$resp" | jq -r '.choices[0].message.content'
+    echo "$resp" | jq -r '.choices[0].message.content' | tee "${LLM_DEBUG_FILE:-/tmp/llm-last-response.txt}"
 }
 
 cleanup_suggestions() {
@@ -155,6 +155,7 @@ echo "💡 $SUGGEST_COUNT brauchbare Vorschläge von Mistral erhalten."
 
 if [ "$SUGGEST_COUNT" -lt 1 ]; then
     echo "❌ Keine Vorschläge erhalten — Playlist wird nicht verändert."
+    echo "Roh-Antwort von Mistral gespeichert in: ${LLM_DEBUG_FILE:-/tmp/llm-last-response.txt}"
     exit 1
 fi
 
