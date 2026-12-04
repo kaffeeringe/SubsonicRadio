@@ -111,9 +111,9 @@ def lb_get(path, params):
     return get(f"{LB_API}/{path}?{urllib.parse.urlencode(params)}")
 
 def mb_artist_mbid(artist, title):
-    title_q = title.replace('"', " ")
+    title_q = title.replace(chr(34), " ")
     if artist:
-        query = "recording:\"" + title_q + "\" AND artist:\"" + artist.replace('"', " ") + "\""
+        query = "recording:\"" + title_q + "\" AND artist:\"" + artist.replace(chr(34), " ") + "\""
     else:
         query = "recording:\"" + title_q + "\""
     url = f"{MB_API}/recording/?{urllib.parse.urlencode({'query': query, 'fmt': 'json', 'limit': 1})}"
