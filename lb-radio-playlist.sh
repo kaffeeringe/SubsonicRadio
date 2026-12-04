@@ -157,7 +157,7 @@ for s in seeds:
 rec_mbids = []
 for ambid in artist_mbids:
     try:
-        params = {"mode": mode, "max_similar_artists": 25,
+        params = {"mode": mode, "max_similar_artists": 50,
                   "max_recordings_per_artist": 10, "pop_begin": 0, "pop_end": 100}
         res = lb_get(f"lb-radio/artist/{ambid}", params)
         for entries in res.values():
