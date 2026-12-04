@@ -99,39 +99,58 @@ SEED_LINES=$(echo "$SEEDS" | cut -f2- | head -n "$MAX_SEEDS")
 ASK_COUNT=$(( WANT_COUNT * 3 > 30 ? WANT_COUNT * 3 : 30 ))
 echo "🧠 Frage Mistral ($LLM_MODEL, ${ASK_COUNT} Vorschläge angefragt)..."
 
-LLM_BODY=$(jq -n \
-  --arg model "$LLM_MODEL" \
-  --arg seeds "$SEED_LINES" \
-  --argjson n "$ASK_COUNT" \
-  --argjson year "$LLM_MIN_YEAR" '{
-    model: $model,
-    messages: [
-      {role: "system", content: "Du bist ein Musikexperte. Antworte AUSSCHLIESSLICH mit einer Liste im Format \"Artist - Titel\", genau eine Zeile pro Song. Keine Nummerierung, keine Aufzaehlungspunkte, keine Erklaerungen, kein Markdown. Nur reale, existierende Songs."},
-      {role: "user", content: "Schlage \($n) Songs vor, die stilistisch zu diesen Songs passen und deren Veroeffentlichung nach \($year) liegt:\n\($seeds)"}
-    ]
-  }')
+call_mistral() {
+    local strict="$1"
+    local sysmsg="Du bist ein Musikexperte. Antworte AUSSCHLIESSLICH mit einer Liste im Format \"Artist - Titel\", genau eine Zeile pro Song. Keine Nummerierung, keine Aufzaehlungspunkte, keine Erklaerungen, kein Markdown, kein JSON. Nur reale, existierende Songs."
+    [ -n "$strict" ] && sysmsg="$sysmsg WICHTIG: Die Antwort darf nichts ausser den Song-Zeilen enthalten, beginn direkt mit der ersten Zeile."
+    local body raw code resp attempt
+    body=$(jq -n \
+      --arg model "$LLM_MODEL" \
+      --arg seeds "$SEED_LINES" \
+      --arg sysmsg "$sysmsg" \
+      --argjson n "$ASK_COUNT" \
+      --argjson year "$LLM_MIN_YEAR" '{
+        model: $model,
+        messages: [
+          {role: "system", content: $sysmsg},
+          {role: "user", content: "Schlage \($n) Songs vor, die stilistisch zu diesen Songs passen und deren Veroeffentlichung nach \($year) liegt:\n\($seeds)"}
+        ]
+      }')
+    for attempt in 1 2; do
+        raw=$(curl -s -m 90 -w '\n%{http_code}' https://api.mistral.ai/v1/chat/completions \
+              -H "Authorization: Bearer ${MISTRAL_API_KEY//$'\n'/}" \
+              -H "Content-Type: application/json" \
+              -d "$body")
+        code="${raw##*$'\n'}"
+        resp="${raw%$'\n'*}"
+        [ "$code" = "000" ] && { sleep 2; continue; }
+        break
+    done
+    if [ "$code" != "200" ] || ! echo "$resp" | jq -e '.choices[0].message.content' > /dev/null 2>&1; then
+        echo "❌ Mistral-API-Fehler (HTTP $code):" >&2
+        echo "$resp" | jq -r '.error.message // .' >&2 2>/dev/null || echo "$resp" >&2
+        return 1
+    fi
+    echo "$resp" | jq -r '.choices[0].message.content'
+}
 
-LLM_RAW=$(curl -s -m 60 -w '\n%{http_code}' https://api.mistral.ai/v1/chat/completions \
-      -H "Authorization: Bearer ${MISTRAL_API_KEY//$'\n'/}" \
-      -H "Content-Type: application/json" \
-      -d "$LLM_BODY")
-HTTP_CODE="${LLM_RAW##*$'\n'}"
-LLM_RESP="${LLM_RAW%$'\n'*}"
+cleanup_suggestions() {
+    sed -e 's/```[a-z]*//g' -e 's/^[[:space:]]*[-*•]//' -e 's/^[[:space:]]*[0-9][0-9]*[.)][[:space:]]*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+      | grep -E '^[^"{}]+ - [^"{}]+$' \
+      | grep -viE '\b(live|demo|remix|interview|session|outro|intro|acoustic|instrumental|karaoke|remaster|edit|stereo|mono)\b' \
+      | awk '!seen[$0]++'
+}
 
-if [ "$HTTP_CODE" != "200" ] || ! echo "$LLM_RESP" | jq -e '.choices[0].message.content' > /dev/null 2>&1; then
-    echo "❌ Mistral-API-Fehler (HTTP $HTTP_CODE):"
-    echo "$LLM_RESP" | jq -r '.error.message // .' 2>/dev/null || echo "$LLM_RESP"
-    exit 1
+SUGGESTIONS=$(call_mistral "" | cleanup_suggestions)
+SUGGEST_COUNT=$(echo "$SUGGESTIONS" | grep -c . || true)
+
+if [ "$SUGGEST_COUNT" -lt 5 ]; then
+    echo "⚠️  Nur $SUGGEST_COUNT saubere Zeilen — versuche erneut mit strengerem Prompt..."
+    RETRY=$(call_mistral "strict" | cleanup_suggestions)
+    SUGGESTIONS=$(printf "%s\n%s\n" "$SUGGESTIONS" "$RETRY" | awk 'NF && !seen[$0]++')
+    SUGGEST_COUNT=$(echo "$SUGGESTIONS" | grep -c . || true)
 fi
 
-# Antwort bereinigen: Markdown, Nummerierung, leere Zeilen entfernen; Junk-Versionen filtern
-SUGGESTIONS=$(echo "$LLM_RESP" | jq -r '.choices[0].message.content' \
-    | sed -e 's/```[a-z]*//g' -e 's/^[[:space:]]*[-*•]//' -e 's/^[[:space:]]*[0-9][0-9]*[.)][[:space:]]*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
-    | grep -E " - " \
-    | grep -viE '\b(live|demo|remix|interview|session|outro|intro|acoustic|instrumental|karaoke|remaster|edit|stereo|mono)\b' \
-    | awk '!seen[$0]++')
-
-SUGGEST_COUNT=$(echo "$SUGGESTIONS" | grep -c . || true)
 echo "💡 $SUGGEST_COUNT brauchbare Vorschläge von Mistral erhalten."
 
 if [ "$SUGGEST_COUNT" -lt 1 ]; then
