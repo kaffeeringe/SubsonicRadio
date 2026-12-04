@@ -131,7 +131,7 @@ call_mistral() {
         echo "$resp" | jq -r '.error.message // .' >&2 2>/dev/null || echo "$resp" >&2
         return 1
     fi
-    echo "$resp" | jq -r '.choices[0].message.content' | tee "${LLM_DEBUG_FILE:-/tmp/llm-last-response.txt}"
+    echo "$resp" | jq -r '.choices[0].message.content | if type == "array" then (map(select(.type == "text") | .text) | join("\n")) else . end' | tee "${LLM_DEBUG_FILE:-/tmp/llm-last-response.txt}"
 }
 
 cleanup_suggestions() {
