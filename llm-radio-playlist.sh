@@ -99,21 +99,18 @@ SEED_LINES=$(echo "$SEEDS" | cut -f2- | head -n "$MAX_SEEDS")
 ASK_COUNT=$(( WANT_COUNT * 3 > 30 ? WANT_COUNT * 3 : 30 ))
 echo "🧠 Frage Mistral ($LLM_MODEL, ${ASK_COUNT} Vorschläge angefragt)..."
 
-call_mistral() {
-    local strict="$1"
-    local sysmsg="Du bist ein Musikexperte. Antworte AUSSCHLIESSLICH mit einer Liste im Format \"Artist - Titel\", genau eine Zeile pro Song. Keine Nummerierung, keine Aufzaehlungspunkte, keine Erklaerungen, kein Markdown, kein JSON. Nur reale, existierende Songs."
-    [ -n "$strict" ] && sysmsg="$sysmsg WICHTIG: Die Antwort darf nichts ausser den Song-Zeilen enthalten, beginn direkt mit der ersten Zeile."
+call_mistral_raw() {
+    local sysmsg="$1"
+    local usermsg="$2"
     local body raw code resp attempt
     body=$(jq -n \
       --arg model "$LLM_MODEL" \
-      --arg seeds "$SEED_LINES" \
       --arg sysmsg "$sysmsg" \
-      --argjson n "$ASK_COUNT" \
-      --argjson year "$LLM_MIN_YEAR" '{
+      --arg usermsg "$usermsg" '{
         model: $model,
         messages: [
           {role: "system", content: $sysmsg},
-          {role: "user", content: "Schlage \($n) Songs vor, die stilistisch zu diesen Songs passen und deren Veroeffentlichung nach \($year) liegt:\n\($seeds)"}
+          {role: "user", content: $usermsg}
         ]
       }')
     for attempt in 1 2; do
@@ -134,12 +131,29 @@ call_mistral() {
     echo "$resp" | jq -r '.choices[0].message.content | if type == "array" then (map(select(.type == "text") | .text) | join("\n")) else . end' | tee "${LLM_DEBUG_FILE:-/tmp/llm-last-response.txt}"
 }
 
+call_mistral() {
+    local strict="$1"
+    local sysmsg="Du bist ein Musikexperte. Antworte AUSSCHLIESSLICH mit einer Liste im Format \"Artist - Titel\", genau eine Zeile pro Song. Keine Nummerierung, keine Aufzaehlungspunkte, keine Erklaerungen, kein Markdown, kein JSON. Nur reale, existierende Songs."
+    [ -n "$strict" ] && sysmsg="$sysmsg WICHTIG: Die Antwort darf nichts ausser den Song-Zeilen enthalten, beginn direkt mit der ersten Zeile."
+    local usermsg="Schlage ${ASK_COUNT} Songs vor, die stilistisch zu diesen Songs passen und deren Veroeffentlichung nach ${LLM_MIN_YEAR} liegt:\n${SEED_LINES}"
+    [ -n "$LLM_VIBE" ] && usermsg="Vibe-Analyse der Seed-Playlist:\n${LLM_VIBE}\n\nSchlage ${ASK_COUNT} Songs vor, die zu diesem Vibe passen und deren Veroeffentlichung nach ${LLM_MIN_YEAR} liegt. Die Seeds waren:\n${SEED_LINES}"
+    call_mistral_raw "$sysmsg" "$usermsg"
+}
+
 cleanup_suggestions() {
     sed -e 's/```[a-z]*//g' -e 's/^[[:space:]]*[-*•]//' -e 's/^[[:space:]]*[0-9][0-9]*[.)][[:space:]]*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
       | grep -E '^[^"{}]+ - [^"{}]+$' \
       | grep -viE '\b(live|demo|remix|interview|session|outro|intro|acoustic|instrumental|karaoke|remaster|edit|stereo|mono)\b' \
       | awk '!seen[$0]++'
 }
+
+echo "🔍 Analysiere zuerst den Vibe der Seed-Playlist..."
+LLM_VIBE=$(call_mistral_raw \
+    "Du bist ein Musikexperte. Analysiere auf Deutsch in maximal 5 Saetzen: Welchen Vibe hat diese Songliste? Was fuer Musik ist das (Genre, Stimmung, Aera, gemeinsame Merkmale)? Antworte nur mit der Analyse, ohne Einleitung." \
+    "Analysiere diese Songs:\n${SEED_LINES}") || LLM_VIBE=""
+if [ -n "$LLM_VIBE" ]; then
+    echo "🎨 Vibe: $(echo "$LLM_VIBE" | head -c 300)"
+fi
 
 SUGGESTIONS=$(call_mistral "" | cleanup_suggestions)
 SUGGEST_COUNT=$(echo "$SUGGESTIONS" | grep -c . || true)
