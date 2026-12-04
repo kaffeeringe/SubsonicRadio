@@ -70,7 +70,9 @@ SEEDS=$(echo "$PLAYLIST_XML" | python3 -c '
 import sys
 import xml.etree.ElementTree as ET
 root = ET.fromstring(sys.stdin.read())
-for e in root.iter("entry"):
+for e in root.iter():
+    if e.tag.split("}")[-1] != "entry":
+        continue
     i = e.attrib.get("id", "")
     t = e.attrib.get("title", "")
     a = e.attrib.get("artist", "")
