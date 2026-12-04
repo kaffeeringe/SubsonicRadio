@@ -132,7 +132,7 @@ call_mistral_raw() {
 
 call_mistral() {
     local strict="$1"
-    local sysmsg="Du bist ein Musikexperte. Antworte AUSSCHLIESSLICH mit einer Liste im Format \"Artist - Titel\", genau eine Zeile pro Song. Keine Nummerierung, keine Aufzaehlungspunkte, keine Erklaerungen, kein Markdown, kein JSON. Nur reale, existierende Songs."
+    local sysmsg="Du bist ein erfahrener DJ und Musikexperte. Antworte AUSSCHLIESSLICH mit einer Liste im Format \"Artist - Titel\", eine Zeile pro Song, maximal 2 Songs pro Artist. Keine Nummerierung, keine Aufzaehlungspunkte, keine Erklaerungen, kein Markdown, kein JSON. Nur reale, existierende Songs. Waehle die Songs wie ein DJ: Sind die Seeds vor allem Hits und Klassiker, schlage Hits und Klassiker vor; sind es eher schraege oder unbekannte Titel, greife tief in die Plattenkiste. Mische Bekanntes und weniger Bekanntes passend zum Vibe."
     [ -n "$strict" ] && sysmsg="$sysmsg WICHTIG: Die Antwort darf nichts ausser den Song-Zeilen enthalten, beginn direkt mit der ersten Zeile."
     local usermsg="Schlage ${ASK_COUNT} Songs vor, die stilistisch zu diesen Songs passen:\n${SEED_LINES}"
     [ -n "$LLM_VIBE" ] && usermsg="Vibe-Analyse der Seed-Playlist:\n${LLM_VIBE}\n\nSchlage ${ASK_COUNT} Songs vor, die zu diesem Vibe passen. Die Seeds waren:\n${SEED_LINES}"
@@ -143,12 +143,13 @@ cleanup_suggestions() {
     sed -e 's/```[a-z]*//g' -e 's/^[[:space:]]*[-*•]//' -e 's/^[[:space:]]*[0-9][0-9]*[.)][[:space:]]*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
       | grep -E '^[^"{}]+ - [^"{}]+$' \
       | grep -viE '\b(live|demo|remix|interview|session|outro|intro|acoustic|instrumental|karaoke|remaster|edit|stereo|mono)\b' \
+      | awk -F' - ' '{ c[$1]++; if (c[$1] <= 2) print }' \
       | awk '!seen[$0]++'
 }
 
 echo "🔍 Analysiere zuerst den Vibe der Seed-Playlist..."
 LLM_VIBE=$(call_mistral_raw \
-    "Du bist ein Musikexperte. Analysiere auf Deutsch in maximal 5 Saetzen: Welchen Vibe hat diese Songliste? Was fuer Musik ist das (Genre, Stimmung, Aera, gemeinsame Merkmale)? Antworte nur mit der Analyse, ohne Einleitung." \
+    "Du bist ein Musikexperte. Analysiere auf Deutsch in maximal 5 Saetzen: Welchen Vibe hat diese Songliste? Was fuer Musik ist das (Genre, Stimmung, Aera, gemeinsame Merkmale)? Beurteile ausserdem: Sind das eher Mainstream-Hits und Klassiker oder Nischen-/Geheimtipp-Titel? Antworte nur mit der Analyse, ohne Einleitung." \
     "Analysiere diese Songs:\n${SEED_LINES}") || LLM_VIBE=""
 if [ -n "$LLM_VIBE" ]; then
     echo "🎨 Vibe: $(echo "$LLM_VIBE" | head -c 300)"
