@@ -92,7 +92,7 @@ SEED_LINES=$(echo "$SEEDS" | cut -f2- | head -n "$MAX_SEEDS")
 
 # --- 3. LISTENBRAINZ: ÄHNLICHE SONGS ZU DEN SEEDS ---
 echo "🧠 Frage ListenBrainz (LB Radio, Modus: $LB_MODE)..."
-SUGGESTIONS=$(echo "$SEED_LINES" | LB_MODE="$LB_MODE" python3 -c '
+SUGGESTIONS=$(echo "$SEED_LINES" | LB_MODE="$LB_MODE" WANT_COUNT="$WANT_COUNT" python3 -c '
 import sys, os, json, time, random
 import urllib.request, urllib.parse, urllib.error
 
@@ -173,7 +173,10 @@ for ambid in artist_mbids:
 seed_set = set(seeds)
 seen = set()
 lines = []
-MAX_SUGGESTIONS = 150
+try:
+    MAX_SUGGESTIONS = max(150, int(os.environ.get("WANT_COUNT", "150")))
+except ValueError:
+    MAX_SUGGESTIONS = 150
 for i in range(0, len(rec_mbids), 50):
     chunk = rec_mbids[i:i + 50]
     try:
